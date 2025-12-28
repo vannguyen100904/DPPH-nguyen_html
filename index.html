@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DPPH 試紙分析專家系統</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        .card { @apply bg-white p-6 rounded-xl shadow-md border border-gray-100; }
+        input[type="number"], input[type="text"] { @apply border rounded px-2 py-1 text-sm focus:ring-2 focus:ring-indigo-500 outline-none w-full; }
+        .btn-primary { @apply bg-indigo-600 text-white px-4 py-2 rounded-lg hover:bg-indigo-700 transition-colors text-sm font-bold; }
+        .btn-secondary { @apply bg-gray-200 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-300 transition-colors text-sm font-bold; }
+        .btn-danger { @apply bg-red-50 text-red-600 px-2 py-1 rounded hover:bg-red-100 transition-colors text-xs; }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen font-sans text-gray-800">
+
+    <div class="max-w-6xl mx-auto px-4 py-8">
+        <!-- Header -->
+        <header class="mb-8 text-center">
+            <h1 class="text-3xl font-extrabold text-gray-900 mb-2">DPPH 抗自由基試紙定量分析 App</h1>
+            <p class="text-gray-600">靈活輸入與動態校正系統</p>
+        </header>
+
+        <div class="grid grid-cols-1 xl:grid-cols-4 gap-6 mb-8">
+            <!-- 設定與校正區 -->
+            <div class="card xl:col-span-1">
+                <h2 class="text-lg font-bold mb-4 border-b pb-2">1. 校正基準設定</h2>
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-500 mb-1">空白背景平均 (L, a, b)</label>
+                        <div class="grid grid-cols-3 gap-2">
+                            <input type="number" id="blankL" value="49.8" step="0.1" title="L">
+                            <input type="number" id="blankA" value="-1.6" step="0.1" title="a">
+                            <input type="number" id="blankB" value="3.2" step="0.1" title="b">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-500 mb-1">DPPH 紫色組 (L, a, b)</label>
+                        <div class="grid grid-cols-3 gap-2">
+                            <input type="number" id="purpleL" value="45.8" step="0.1">
+                            <input type="number" id="purpleA" value="2.3" step="0.1">
+                            <input type="number" id="purpleB" value="0.8" step="0.1">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-500 mb-1">100% 清除參考 (Vit C 0.1 mg/mL)</label>
+                        <div class="grid grid-cols-3 gap-2">
+                            <input type="number" id="vitCL" value="37.6" step="0.1">
+                            <input type="number" id="vitCA" value="2.3" step="0.1">
+                            <input type="number" id="vitCB" value="5.4" step="0.1">
+                        </div>
+                    </div>
+                    <button onclick="performAnalysis()" class="btn-primary w-full mt-2">重新計算</button>
+                </div>
+            </div>
+
+            <!-- 數據輸入區 -->
+            <div class="card xl:col-span-3">
+                <div class="flex justify-between items-center mb-4 border-b pb-2">
+                    <h2 class="text-lg font-bold">2. 樣品數據輸入</h2>
+                    <div class="space-x-2">
+                        <button onclick="addSampleRow()" class="btn-secondary text-indigo-600">+ 新增樣品</button>
+                        <button onclick="resetToDefault()" class="btn-secondary">重設預設值</button>
+                    </div>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-sm">
+                        <thead>
+                            <tr class="text-gray-500 border-b">
+                                <th class="pb-2 w-1/4">樣品名稱</th>
+                                <th class="pb-2">濃度 (mg/mL)</th>
+                                <th class="pb-2">L*</th>
+                                <th class="pb-2">a*</th>
+                                <th class="pb-2">b*</th>
+                                <th class="pb-2">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="sample-inputs-body">
+                            <!-- Rows injected by JS -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- 結果展示區 -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+            <div class="card">
+                <h3 class="font-bold mb-4">分析結果明細表</h3>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-sm border-collapse">
+                        <thead>
+                            <tr class="bg-gray-100">
+                                <th class="p-2 border">樣品名稱</th>
+                                <th class="p-2 border">濃度</th>
+                                <th class="p-2 border">ΔE (校正)</th>
+                                <th class="p-2 border text-green-600">清除率 (%)</th>
+                            </tr>
+                        </thead>
+                        <tbody id="result-table-body"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="card">
+                <h3 class="font-bold mb-4">清除率檢量線</h3>
+                <canvas id="calibrationChart"></canvas>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        let samples = [
+            { name: "樣品 A", conc: 0.005, l: 44.3, a: 2.8, b: 2.3 },
+            { name: "樣品 A", conc: 0.01, l: 41.8, a: 2.6, b: 4.1 },
+            { name: "樣品 A", conc: 0.02, l: 40.0, a: 3.7, b: 3.9 },
+            { name: "樣品 A", conc: 0.05, l: 38.5, a: 2.4, b: 6.7 },
+            { name: "樣品 A", conc: 0.1, l: 37.8, a: 2.4, b: 6.4 }
+        ];
+
+        let chartInstance = null;
+
+        function addSampleRow(name = "", conc = 0, l = 0, a = 0, b = 0) {
+            const tbody = document.getElementById('sample-inputs-body');
+            const tr = document.createElement('tr');
+            tr.className = "border-b hover:bg-gray-50 transition-colors";
+            tr.innerHTML = `
+                <td class="py-2 pr-2"><input type="text" class="sample-name" value="${name}" placeholder="樣品名稱"></td>
+                <td class="py-2 pr-2"><input type="number" class="sample-conc" value="${conc}" step="0.001"></td>
+                <td class="py-2 pr-2"><input type="number" class="sample-l" value="${l}" step="0.1"></td>
+                <td class="py-2 pr-2"><input type="number" class="sample-a" value="${a}" step="0.1"></td>
+                <td class="py-2 pr-2"><input type="number" class="sample-b" value="${b}" step="0.1"></td>
+                <td class="py-2"><button onclick="this.parentElement.parentElement.remove(); performAnalysis();" class="btn-danger">刪除</button></td>
+            `;
+            tbody.appendChild(tr);
+            // Listen for changes to auto-update
+            tr.querySelectorAll('input').forEach(input => {
+                input.addEventListener('input', performAnalysis);
+            });
+        }
+
+        function resetToDefault() {
+            document.getElementById('sample-inputs-body').innerHTML = "";
+            samples.forEach(s => addSampleRow(s.name, s.conc, s.l, s.a, s.b));
+            performAnalysis();
+        }
+
+        function calculateDeltaE(p1, p2) {
+            return Math.sqrt(Math.pow(p1.l - p2.l, 2) + Math.pow(p1.a - p2.a, 2) + Math.pow(p1.b - p2.b, 2));
+        }
+
+        function performAnalysis() {
+            // 獲取基準值
+            const blank = { l: parseFloat(document.getElementById('blankL').value), a: parseFloat(document.getElementById('blankA').value), b: parseFloat(document.getElementById('blankB').value) };
+            const purple = { l: parseFloat(document.getElementById('purpleL').value), a: parseFloat(document.getElementById('purpleA').value), b: parseFloat(document.getElementById('purpleB').value) };
+            const vitC = { l: parseFloat(document.getElementById('vitCL').value), a: parseFloat(document.getElementById('vitCA').value), b: parseFloat(document.getElementById('vitCB').value) };
+
+            // 校正係數 (基於 L 值與原始標準值 49.8 的比例)
+            const correctionFactor = blank.l / 49.8;
+            const deVitC_corr = calculateDeltaE(purple, vitC) / correctionFactor;
+
+            // 獲取樣品數據
+            const rows = document.querySelectorAll('#sample-inputs-body tr');
+            const results = [];
+
+            rows.forEach(row => {
+                const name = row.querySelector('.sample-name').value;
+                const conc = parseFloat(row.querySelector('.sample-conc').value);
+                const l = parseFloat(row.querySelector('.sample-l').value);
+                const a = parseFloat(row.querySelector('.sample-a').value);
+                const b = parseFloat(row.querySelector('.sample-b').value);
+
+                if (!isNaN(conc)) {
+                    const de_corr = calculateDeltaE(purple, {l, a, b}) / correctionFactor;
+                    const scavenging = (de_corr / deVitC_corr) * 100;
+                    results.push({ name, conc, de_corr, scavenging });
+                }
+            });
+
+            renderResults(results);
+            updateChart(results);
+        }
+
+        function renderResults(results) {
+            const tbody = document.getElementById('result-table-body');
+            tbody.innerHTML = "";
+            results.sort((a, b) => a.conc - b.conc).forEach(res => {
+                tbody.innerHTML += `
+                    <tr class="hover:bg-indigo-50 border-b">
+                        <td class="p-2 border">${res.name || '未命名'}</td>
+                        <td class="p-2 border">${res.conc}</td>
+                        <td class="p-2 border font-mono text-xs">${res.de_corr.toFixed(2)}</td>
+                        <td class="p-2 border text-green-600 font-bold">${res.scavenging.toFixed(2)} %</td>
+                    </tr>
+                `;
+            });
+        }
+
+        function updateChart(results) {
+            const ctx = document.getElementById('calibrationChart').getContext('2d');
+            const sorted = [...results].sort((a, b) => a.conc - b.conc);
+            
+            const data = {
+                labels: sorted.map(r => r.conc),
+                datasets: [{
+                    label: '清除率 (%)',
+                    data: sorted.map(r => r.scavenging),
+                    borderColor: '#6366f1',
+                    backgroundColor: 'rgba(99, 102, 241, 0.1)',
+                    fill: true,
+                    tension: 0.3,
+                    pointRadius: 5
+                }]
+            };
+
+            if (chartInstance) {
+                chartInstance.data = data;
+                chartInstance.update();
+            } else {
+                chartInstance = new Chart(ctx, {
+                    type: 'line',
+                    data: data,
+                    options: {
+                        responsive: true,
+                        scales: {
+                            y: { min: 0, max: 120, title: { display: true, text: 'Scavenging %' } },
+                            x: { title: { display: true, text: 'Concentration (mg/mL)' } }
+                        }
+                    }
+                });
+            }
+        }
+
+        window.onload = resetToDefault;
+    </script>
+</body>
+</html>
